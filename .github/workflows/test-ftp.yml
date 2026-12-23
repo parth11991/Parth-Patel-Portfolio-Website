@@ -1,0 +1,86 @@
+name: Test InfinityFree FTPS connection
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: test-infinityfree-ftps
+  cancel-in-progress: true
+
+jobs:
+  test-ftps:
+    name: Verify read-only FTPS access
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Validate connection settings
+        env:
+          FTP_SERVER: ${{ secrets.FTP_SERVER }}
+          FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
+          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+          FTP_REMOTE_DIR: ${{ secrets.FTP_REMOTE_DIR }}
+        run: |
+          set -Eeuo pipefail
+
+          if [ -z "$FTP_SERVER" ] || [ -z "$FTP_USERNAME" ] || [ -z "$FTP_PASSWORD" ] || [ -z "$FTP_REMOTE_DIR" ]; then
+            echo '::error::One or more required FTPS secrets are missing.'
+            exit 1
+          fi
+
+          if [[ ! "$FTP_SERVER" =~ ^[A-Za-z0-9.-]+$ ]]; then
+            echo '::error::FTP_SERVER must contain only a valid hostname.'
+            exit 1
+          fi
+
+          case "$FTP_REMOTE_DIR" in
+            /*) ;;
+            *)
+              echo '::error::FTP_REMOTE_DIR must be an absolute remote path.'
+              exit 1
+              ;;
+          esac
+
+          case "/$FTP_REMOTE_DIR/" in
+            */../*|*/./*)
+              echo '::error::FTP_REMOTE_DIR contains an unsafe path segment.'
+              exit 1
+              ;;
+          esac
+
+          if [[ ! "$FTP_REMOTE_DIR" =~ ^/[A-Za-z0-9._/-]+$ ]]; then
+            echo '::error::FTP_REMOTE_DIR contains unsupported characters.'
+            exit 1
+          fi
+
+      - name: Verify explicit FTPS authentication and directory listing
+        env:
+          FTP_SERVER: ${{ secrets.FTP_SERVER }}
+          FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
+          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+          FTP_REMOTE_DIR: ${{ secrets.FTP_REMOTE_DIR }}
+        run: |
+          set -Eeuo pipefail
+
+          # ftp:// on port 21 plus --ssl-reqd performs explicit FTP over TLS.
+          # The listing response is discarded so remote filenames never reach logs.
+          if ! curl \
+            --fail \
+            --silent \
+            --proto '=ftp' \
+            --ssl-reqd \
+            --cacert /etc/ssl/certs/ca-certificates.crt \
+            --tlsv1.2 \
+            --connect-timeout 20 \
+            --max-time 60 \
+            --user "$FTP_USERNAME:$FTP_PASSWORD" \
+            --list-only \
+            --output /dev/null \
+            "ftp://$FTP_SERVER:21$FTP_REMOTE_DIR/"; then
+            echo '::error::FTPS verification failed. Authentication, TLS certificate validation, or the configured remote directory could not be verified.'
+            exit 1
+          fi
+
+          echo 'FTPS verification succeeded: TLS certificate, authentication, and read-only directory access are valid.'

@@ -15,7 +15,7 @@ on:
           - dry-run
           - deploy
       backup_reference:
-        description: 'Required for deploy: dated production files/database backup reference'
+        description: 'Required for manual deploy: dated production files/database backup reference'
         required: false
         type: string
 
@@ -155,8 +155,8 @@ jobs:
           include-hidden-files: true
 
   ftps:
-    name: ${{ inputs.mode == 'deploy' && 'Deploy over FTPS' || 'FTPS dry run' }}
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    name: ${{ github.event_name == 'push' || inputs.mode == 'deploy' && 'Deploy over FTPS' || 'FTPS dry run' }}
+    if: github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -164,21 +164,19 @@ jobs:
 
     steps:
       - name: Enforce deployment safeguards
+        if: github.event_name == 'workflow_dispatch' && inputs.mode == 'deploy'
         env:
-          DEPLOY_MODE: ${{ inputs.mode }}
           BACKUP_REFERENCE: ${{ inputs.backup_reference }}
           DEPLOYMENT_ENABLED: ${{ vars.ENABLE_PRODUCTION_DEPLOYMENT }}
         run: |
           set -Eeuo pipefail
-          if [ "$DEPLOY_MODE" = 'deploy' ]; then
-            if [ "$DEPLOYMENT_ENABLED" != 'true' ]; then
-              echo 'Live deployment is disabled. Confirm the remote layout, review a dry run, then set the production environment variable ENABLE_PRODUCTION_DEPLOYMENT=true.' >&2
-              exit 1
-            fi
-            if [ -z "$BACKUP_REFERENCE" ]; then
-              echo 'A dated files-and-database backup reference is required for live deployment.' >&2
-              exit 1
-            fi
+          if [ "$DEPLOYMENT_ENABLED" != 'true' ]; then
+            echo 'Live deployment is disabled. Confirm the remote layout, review a dry run, then set the production environment variable ENABLE_PRODUCTION_DEPLOYMENT=true.' >&2
+            exit 1
+          fi
+          if [ -z "$BACKUP_REFERENCE" ]; then
+            echo 'A dated files-and-database backup reference is required for live deployment.' >&2
+            exit 1
           fi
 
       - name: Download tested release
@@ -213,6 +211,7 @@ jobs:
           esac
 
       - name: Show FTPS dry-run changes
+        if: github.event_name == 'workflow_dispatch' && inputs.mode != 'deploy'
         env:
           FTP_SERVER: ${{ secrets.FTP_SERVER }}
           FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
@@ -235,7 +234,7 @@ jobs:
           LFTP
 
       - name: Deploy without remote deletion
-        if: inputs.mode == 'deploy'
+        if: github.event_name == 'push' || inputs.mode == 'deploy'
         env:
           FTP_SERVER: ${{ secrets.FTP_SERVER }}
           FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
@@ -258,7 +257,7 @@ jobs:
           LFTP
 
       - name: Verify production HTTPS health
-        if: inputs.mode == 'deploy'
+        if: github.event_name == 'push' || inputs.mode == 'deploy'
         run: |
           curl --fail --silent --show-error --location \
             --proto '=https' --tlsv1.2 --max-time 30 \

@@ -4,7 +4,7 @@
 
 - The application requires PHP `^8.3`; CI uses PHP 8.3. Node 22 is used consistently with the existing workflow and current frontend toolchain.
 - Composer and npm lockfiles are present. CI installs from them, audits advisories, runs the repository's automated checks and blocks release creation on failure.
-- GitHub Actions permissions are `contents: read`. Checkout credentials are not persisted. Production jobs run only for a manual workflow dispatch on `main` and use the protected `production` Environment.
+- GitHub Actions permissions are `contents: read`. Checkout credentials are not persisted. Successful pushes to protected `main` deploy through the `production` Environment; manual dry-run and guarded manual-deploy modes are also available.
 - Third-party actions are pinned to full commit SHAs.
 - Deployment concurrency is serialized and an in-progress production job is not cancelled.
 - The release is constructed from an explicit allowlist. It excludes development dependencies/tools, tests, Git metadata, GitHub configuration, Node modules, source assets, local caches and credentials.
@@ -67,7 +67,7 @@ For stronger assurance, use hosting that supports a dedicated `public/` document
 
 If credentials or production data may be exposed:
 
-1. Disable deployments by removing `ENABLE_PRODUCTION_DEPLOYMENT`.
+1. Disable automatic deployment by setting `AUTO_DEPLOY_PRODUCTION=false`, and disable manual deployment by removing `ENABLE_PRODUCTION_DEPLOYMENT`.
 2. Rotate the affected FTP, database, mail or API credential at its provider and update only the protected production secret/environment.
 3. Preserve logs and evidence without publishing secret values.
 4. Review Git history and GitHub Actions/deployment activity.

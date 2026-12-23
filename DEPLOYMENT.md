@@ -1,6 +1,6 @@
 # Production deployment
 
-This repository builds a tested production release for `https://patelparth.co.uk` and can compare or upload it over explicit-TLS FTPS. Live deployment is intentionally disabled until the InfinityFree directory layout and persistent paths have been confirmed.
+This repository builds a tested production release for `https://patelparth.co.uk`. A successful push to protected `main` automatically uploads it over explicit-TLS FTPS. Manual dry-run and approved manual-deploy modes remain available.
 
 ## Hosting assumptions that require confirmation
 
@@ -12,7 +12,7 @@ The checked-in root `.htaccess` rewrites requests to `public/`, while `public/in
 4. Every persistent upload location, including images, documents and CV files.
 5. Whether `https://patelparth.co.uk/up` returns a successful response.
 
-Do not set `ENABLE_PRODUCTION_DEPLOYMENT` until these assumptions match production. A safer hosting layout uses a real document root pointing to Laravel's `public/` directory. If InfinityFree cannot configure that document root, consider managed Laravel hosting or a VPS with SSH, atomic releases and server-side process control.
+These assumptions must match production before relying on automatic deployment. A safer hosting layout uses a real document root pointing to Laravel's `public/` directory. If InfinityFree cannot configure that document root, consider managed Laravel hosting or a VPS with SSH, atomic releases and server-side process control.
 
 ## GitHub configuration
 
@@ -27,13 +27,13 @@ Add these Environment secrets—not repository variables and never workflow text
 | `FTP_PASSWORD` | InfinityFree FTP password |
 | `FTP_REMOTE_DIR` | Confirmed absolute Laravel application directory, commonly `/htdocs` for the existing layout |
 
-After all checks below have passed, add the Environment variable `ENABLE_PRODUCTION_DEPLOYMENT` with value `true`. Removing or changing it disables live uploads.
+`ENABLE_PRODUCTION_DEPLOYMENT=true` is required only for a manual run using mode `deploy`. Automatic deployment follows successful pushes to `main`. To stop automatic uploads during an incident, set the repository or `production` Environment variable `AUTO_DEPLOY_PRODUCTION=false`.
 
 Protect `main`: require pull requests, require the existing `tests` workflow, dismiss stale approvals, block force pushes and restrict who can push. Production credentials are never made available to pull-request jobs.
 
 ## Build and dry run
 
-Pushes to `main` run the build job only. It uses PHP 8.3 and Node 22, installs locked dependencies, audits Composer and npm packages, runs linting/types/tests, builds Vite assets, installs Composer production dependencies and creates an allowlisted release artifact.
+Pushes to `main` use PHP 8.3 and Node 22, install locked dependencies, audit Composer and npm packages, run linting/types/tests, build Vite assets, install Composer production dependencies and create an allowlisted release artifact. Only after every gate succeeds does the FTPS job upload the artifact and run the HTTPS health check.
 
 For the mandatory first dry run:
 
@@ -57,9 +57,11 @@ InfinityFree FTP cannot provide an atomic release or reliable server-side snapsh
 
 Never upload either backup to Git or a public GitHub artifact.
 
-## Live deployment
+## Automatic and manual live deployment
 
-Only after the layout, dry run and backup are verified:
+For automatic deployment, create and verify the backup, then push the reviewed commit to protected `main`. The workflow deploys only if all build, audit and test gates pass. `AUTO_DEPLOY_PRODUCTION=false` acts as an emergency stop.
+
+For an exceptional manual deployment after the layout, dry run and backup are verified:
 
 1. Set `ENABLE_PRODUCTION_DEPLOYMENT=true` in the protected `production` Environment.
 2. Run the workflow manually from `main` with mode `deploy`.
@@ -73,7 +75,7 @@ Because FTP updates files one at a time, visitors can see a partially updated re
 
 ## Rollback
 
-1. Disable live CI deployment by removing or setting `ENABLE_PRODUCTION_DEPLOYMENT=false`.
+1. Disable automatic CI deployment by setting `AUTO_DEPLOY_PRODUCTION=false`. Also remove or set `ENABLE_PRODUCTION_DEPLOYMENT=false` to disable manual live runs.
 2. Connect with certificate-verified explicit FTPS.
 3. Restore the previous application files from the dated backup without replacing the current production `.env` or persistent upload directories.
 4. Restore the database only if the incident requires it and only after explicit approval. This workflow never runs migrations, so an application-only rollback should normally leave the database unchanged.

@@ -111,6 +111,13 @@
             "pestphp/pest-plugin": true,
             "php-http/discovery": true
         },
+        "policy": {
+            "advisories": {
+                "ignore-id": {
+                    "PKSA-fzw3-cjhk-3239": "Temporary exception: Filament 5 requires affected OpenSpout 4.x, no patched compatible release exists, and this application does not use spreadsheet import/export. Remove when Filament supports a patched OpenSpout release."
+                }
+            }
+        },
         "platform": {
             "php": "8.3.0"
         }

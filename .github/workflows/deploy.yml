@@ -68,14 +68,14 @@ jobs:
           composer audit --locked --no-interaction
           npm audit --audit-level=high
 
+      - name: Build frontend assets
+        run: npm run build
+
       - name: Run automated checks
         env:
           APP_ENV: testing
           APP_KEY: base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
         run: composer ci:check
-
-      - name: Build frontend assets
-        run: npm run build
 
       - name: Build allowlisted production release
         env:

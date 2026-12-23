@@ -159,7 +159,7 @@ jobs:
     if: github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 120
     environment: production
 
     steps:
@@ -222,12 +222,20 @@ jobs:
           lftp -u "$FTP_USERNAME,$FTP_PASSWORD" "ftp://$FTP_SERVER:21" <<LFTP
           set cmd:fail-exit yes
           set cmd:trace no
+          set net:timeout 30s
+          set net:max-retries 3
+          set net:reconnect-interval-base 5s
+          set net:reconnect-interval-max 15s
+          set xfer:timeout 60s
           set ftp:ssl-auth TLS
           set ftp:ssl-force yes
           set ftp:ssl-protect-data yes
+          set ftp:ssl-protect-list yes
           set ssl:verify-certificate yes
           set ssl:check-hostname yes
           set ftp:passive-mode yes
+          cd "$FTP_REMOTE_DIR"
+          cls -1 > /dev/null
           mirror --reverse --dry-run --verbose --no-perms --no-umask --parallel=2 \
             "$RUNNER_TEMP/artifact/release" "$FTP_REMOTE_DIR"
           bye
@@ -245,12 +253,20 @@ jobs:
           lftp -u "$FTP_USERNAME,$FTP_PASSWORD" "ftp://$FTP_SERVER:21" <<LFTP
           set cmd:fail-exit yes
           set cmd:trace no
+          set net:timeout 30s
+          set net:max-retries 3
+          set net:reconnect-interval-base 5s
+          set net:reconnect-interval-max 15s
+          set xfer:timeout 60s
           set ftp:ssl-auth TLS
           set ftp:ssl-force yes
           set ftp:ssl-protect-data yes
+          set ftp:ssl-protect-list yes
           set ssl:verify-certificate yes
           set ssl:check-hostname yes
           set ftp:passive-mode yes
+          cd "$FTP_REMOTE_DIR"
+          cls -1 > /dev/null
           mirror --reverse --verbose --no-perms --no-umask --parallel=2 \
             "$RUNNER_TEMP/artifact/release" "$FTP_REMOTE_DIR"
           bye

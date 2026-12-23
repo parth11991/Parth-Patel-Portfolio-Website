@@ -138,7 +138,7 @@ function socialIcon(link: SocialLink) {
                     @click="emit('navigate', 'projects')"
                 >
                     <FolderKanban class="size-4" aria-hidden="true" />
-                    View MyProjects 
+                    View My Projects
                 </button>
                 <button
                     type="button"

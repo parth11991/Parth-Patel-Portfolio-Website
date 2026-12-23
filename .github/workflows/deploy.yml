@@ -224,8 +224,8 @@ jobs:
           set cmd:trace no
           set net:timeout 30s
           set net:max-retries 3
-          set net:reconnect-interval-base 5s
-          set net:reconnect-interval-max 15s
+          set net:reconnect-interval-base 5
+          set net:reconnect-interval-max 15
           set xfer:timeout 60s
           set ftp:ssl-auth TLS
           set ftp:ssl-force yes
@@ -255,8 +255,8 @@ jobs:
           set cmd:trace no
           set net:timeout 30s
           set net:max-retries 3
-          set net:reconnect-interval-base 5s
-          set net:reconnect-interval-max 15s
+          set net:reconnect-interval-base 5
+          set net:reconnect-interval-max 15
           set xfer:timeout 60s
           set ftp:ssl-auth TLS
           set ftp:ssl-force yes

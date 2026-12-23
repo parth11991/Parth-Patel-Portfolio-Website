@@ -1,0 +1,266 @@
+name: Production deployment
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Deployment mode (run dry-run and review it before deploy)
+        required: true
+        default: dry-run
+        type: choice
+        options:
+          - dry-run
+          - deploy
+      backup_reference:
+        description: 'Required for deploy: dated production files/database backup reference'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-ftps
+  cancel-in-progress: false
+
+env:
+  PHP_VERSION: '8.3'
+  NODE_VERSION: '22'
+
+jobs:
+  build:
+    name: Test and build release
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout trusted source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # v2
+        with:
+          php-version: ${{ env.PHP_VERSION }}
+          tools: composer:v2
+          coverage: none
+
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Validate dependency manifests
+        run: composer validate --strict --no-check-publish
+
+      - name: Install test dependencies from lockfiles
+        run: |
+          composer install --prefer-dist --no-interaction --no-progress
+          npm ci --ignore-scripts
+
+      - name: Audit locked dependencies
+        run: |
+          composer audit --locked --no-interaction
+          npm audit --audit-level=critical
+
+      - name: Run automated checks
+        env:
+          APP_ENV: testing
+          APP_KEY: base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+        run: composer ci:check
+
+      - name: Build frontend assets
+        run: npm run build
+
+      - name: Build allowlisted production release
+        env:
+          APP_ENV: production
+          APP_DEBUG: 'false'
+          APP_KEY: base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+          DB_CONNECTION: sqlite
+          DB_DATABASE: ':memory:'
+        run: |
+          set -Eeuo pipefail
+
+          release="$RUNNER_TEMP/release"
+          install -d "$release"
+
+          cp -a app "$release/app"
+          cp -a config "$release/config"
+          cp -a routes "$release/routes"
+          install -d "$release/bootstrap" "$release/resources"
+          cp bootstrap/app.php bootstrap/providers.php "$release/bootstrap/"
+          cp -a resources/views "$release/resources/views"
+          cp -a public "$release/public"
+          cp artisan composer.json composer.lock .htaccess "$release/"
+
+          rm -rf "$release/public/storage" "$release/public/hot"
+          find "$release" -name '.gitignore' -type f -delete
+
+          install -d \
+            "$release/bootstrap/cache" \
+            "$release/storage/app/private" \
+            "$release/storage/framework/cache/data" \
+            "$release/storage/framework/sessions" \
+            "$release/storage/framework/views" \
+            "$release/storage/logs"
+
+          composer install \
+            --working-dir="$release" \
+            --no-dev \
+            --prefer-dist \
+            --optimize-autoloader \
+            --no-interaction \
+            --no-progress
+
+          rm -f "$release/bootstrap/cache/"*.php
+
+          if find "$release" -type f \( \
+            -name '.env' -o -name '.env.*' -o -name '*.pem' -o -name '*.key' -o \
+            -name '*.p12' -o -name '*.pfx' -o -name '*.sql' -o -name '*.sqlite' -o \
+            -name '*.log' -o -name 'auth.json' -o -name '.npmrc' \
+          \) -print -quit | grep -q .; then
+            echo 'Forbidden file detected in production release.' >&2
+            exit 1
+          fi
+
+          for forbidden in .git .github node_modules tests source-assets database; do
+            if [ -e "$release/$forbidden" ]; then
+              echo "Forbidden path detected in release: $forbidden" >&2
+              exit 1
+            fi
+          done
+
+          if grep -RIl --exclude='*.map' -- "${GITHUB_WORKSPACE}" "$release" | grep -q .; then
+            echo 'A local runner path was found in the production release.' >&2
+            exit 1
+          fi
+
+          (cd "$release" && find . -type f -printf '%P\t%s\n' | LC_ALL=C sort) > "$RUNNER_TEMP/release-manifest.tsv"
+
+      - name: Upload reviewed release artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: production-release-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/release
+            ${{ runner.temp }}/release-manifest.tsv
+          if-no-files-found: error
+          retention-days: 14
+          include-hidden-files: true
+
+  ftps:
+    name: ${{ inputs.mode == 'deploy' && 'Deploy over FTPS' || 'FTPS dry run' }}
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+
+    steps:
+      - name: Enforce deployment safeguards
+        env:
+          DEPLOY_MODE: ${{ inputs.mode }}
+          BACKUP_REFERENCE: ${{ inputs.backup_reference }}
+          DEPLOYMENT_ENABLED: ${{ vars.ENABLE_PRODUCTION_DEPLOYMENT }}
+        run: |
+          set -Eeuo pipefail
+          if [ "$DEPLOY_MODE" = 'deploy' ]; then
+            if [ "$DEPLOYMENT_ENABLED" != 'true' ]; then
+              echo 'Live deployment is disabled. Confirm the remote layout, review a dry run, then set the production environment variable ENABLE_PRODUCTION_DEPLOYMENT=true.' >&2
+              exit 1
+            fi
+            if [ -z "$BACKUP_REFERENCE" ]; then
+              echo 'A dated files-and-database backup reference is required for live deployment.' >&2
+              exit 1
+            fi
+          fi
+
+      - name: Download tested release
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: production-release-${{ github.sha }}
+          path: ${{ runner.temp }}/artifact
+
+      - name: Install FTPS client
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends lftp
+
+      - name: Validate FTPS settings
+        env:
+          FTP_SERVER: ${{ secrets.FTP_SERVER }}
+          FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
+          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+          FTP_REMOTE_DIR: ${{ secrets.FTP_REMOTE_DIR }}
+        run: |
+          set -Eeuo pipefail
+          [ -n "$FTP_SERVER" ] && [ -n "$FTP_USERNAME" ] && [ -n "$FTP_PASSWORD" ] && [ -n "$FTP_REMOTE_DIR" ]
+          case "$FTP_SERVER" in
+            *://*|*/*|*:*|'') echo 'FTP_SERVER must be a hostname only (normally ftpupload.net).' >&2; exit 1 ;;
+          esac
+          case "$FTP_REMOTE_DIR" in
+            /*) ;;
+            *) echo 'FTP_REMOTE_DIR must be an absolute remote path.' >&2; exit 1 ;;
+          esac
+          case "/$FTP_REMOTE_DIR/" in
+            */../*|*/./*) echo 'FTP_REMOTE_DIR must not contain dot path segments.' >&2; exit 1 ;;
+          esac
+
+      - name: Show FTPS dry-run changes
+        env:
+          FTP_SERVER: ${{ secrets.FTP_SERVER }}
+          FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
+          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+          FTP_REMOTE_DIR: ${{ secrets.FTP_REMOTE_DIR }}
+        run: |
+          set -Eeuo pipefail
+          lftp -u "$FTP_USERNAME,$FTP_PASSWORD" "ftp://$FTP_SERVER:21" <<LFTP
+          set cmd:fail-exit yes
+          set cmd:trace no
+          set ftp:ssl-auth TLS
+          set ftp:ssl-force yes
+          set ftp:ssl-protect-data yes
+          set ssl:verify-certificate yes
+          set ssl:check-hostname yes
+          set ftp:passive-mode yes
+          mirror --reverse --dry-run --verbose --no-perms --no-umask --parallel=2 \
+            "$RUNNER_TEMP/artifact/release" "$FTP_REMOTE_DIR"
+          bye
+          LFTP
+
+      - name: Deploy without remote deletion
+        if: inputs.mode == 'deploy'
+        env:
+          FTP_SERVER: ${{ secrets.FTP_SERVER }}
+          FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
+          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+          FTP_REMOTE_DIR: ${{ secrets.FTP_REMOTE_DIR }}
+        run: |
+          set -Eeuo pipefail
+          lftp -u "$FTP_USERNAME,$FTP_PASSWORD" "ftp://$FTP_SERVER:21" <<LFTP
+          set cmd:fail-exit yes
+          set cmd:trace no
+          set ftp:ssl-auth TLS
+          set ftp:ssl-force yes
+          set ftp:ssl-protect-data yes
+          set ssl:verify-certificate yes
+          set ssl:check-hostname yes
+          set ftp:passive-mode yes
+          mirror --reverse --verbose --no-perms --no-umask --parallel=2 \
+            "$RUNNER_TEMP/artifact/release" "$FTP_REMOTE_DIR"
+          bye
+          LFTP
+
+      - name: Verify production HTTPS health
+        if: inputs.mode == 'deploy'
+        run: |
+          curl --fail --silent --show-error --location \
+            --proto '=https' --tlsv1.2 --max-time 30 \
+            --retry 3 --retry-delay 5 \
+            https://patelparth.co.uk/up > /dev/null
